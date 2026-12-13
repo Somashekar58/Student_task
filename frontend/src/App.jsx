@@ -21,8 +21,38 @@ import {
   X,
 } from "lucide-react";
 
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
+const API_BASE = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
 const emptyTask = { title: "", subject: "General", due_date: "", priority: "medium", estimated_minutes: 60 };
+
+async function parseApiResponse(response) {
+  const contentType = response.headers.get("content-type") || "";
+  const responseText = await response.text();
+  let body = null;
+  if (responseText) {
+    try {
+      body = JSON.parse(responseText);
+    } catch {
+      body = null;
+    }
+  }
+
+  if (!response.ok) {
+    const detail = body?.detail;
+    const message = Array.isArray(detail)
+      ? detail.map((item) => item.msg).filter(Boolean).join("; ")
+      : typeof detail === "string" ? detail : null;
+    if (message) throw new Error(message);
+    if (!contentType.includes("application/json")) {
+      throw new Error(`The API returned a non-JSON response (HTTP ${response.status}). Check the Nginx /api/ proxy and backend service.`);
+    }
+    throw new Error(`Request failed (HTTP ${response.status}).`);
+  }
+  if (response.status === 204) return null;
+  if (!body) {
+    throw new Error("The API returned an invalid response. Check the API URL and Nginx /api/ proxy.");
+  }
+  return body;
+}
 
 function localDateTime() {
   const now = new Date();
@@ -61,27 +91,25 @@ function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const api = useCallback(async (path, options = {}) => {
-    const response = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers: {
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...options.headers,
-      },
-    });
-    if (!response.ok) {
-      let message = `Request failed (${response.status})`;
-      try {
-        const body = await response.json();
-        message = body.detail || message;
-      } catch {
-        // Keep the HTTP status message when the server response is not JSON.
-      }
-      if (response.status === 401) signOut();
-      throw new Error(message);
+    let response;
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: {
+          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...options.headers,
+        },
+      });
+    } catch {
+      throw new Error(`Cannot reach the API at ${API_BASE}. Check the Nginx /api/ proxy and backend service.`);
     }
-    if (response.status === 204) return null;
-    return response.json();
+    try {
+      return await parseApiResponse(response);
+    } catch (cause) {
+      if (response.status === 401) signOut();
+      throw cause;
+    }
   }, [token]);
 
   const signOut = useCallback(() => {
@@ -128,11 +156,10 @@ function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(authForm),
       });
-      const body = await result.json();
-      if (!result.ok) throw new Error(body.detail || "Unable to authenticate.");
+      const body = await parseApiResponse(result);
       setAuthSession(body);
     } catch (cause) {
-      setError(cause.message);
+      setError(cause instanceof TypeError ? `Cannot reach the API at ${API_BASE}. Check the Nginx /api/ proxy and backend service.` : cause.message);
     } finally {
       setAuthBusy(false);
     }
@@ -151,11 +178,10 @@ function App() {
     setError("");
     try {
       const response = await fetch(`${API_BASE}/auth/demo`, { method: "POST" });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.detail || "Demo login failed.");
+      const body = await parseApiResponse(response);
       setAuthSession(body);
     } catch (cause) {
-      setError(cause.message);
+      setError(cause instanceof TypeError ? `Cannot reach the API at ${API_BASE}. Check the Nginx /api/ proxy and backend service.` : cause.message);
     } finally {
       setAuthBusy(false);
     }

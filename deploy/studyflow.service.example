@@ -7,6 +7,7 @@ Type=simple
 User=www-data
 Group=www-data
 WorkingDirectory=/opt/studyflow/backend
+StateDirectory=studyflow
 EnvironmentFile=/etc/studyflow/studyflow.env
 ExecStart=/opt/studyflow/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 Restart=on-failure
